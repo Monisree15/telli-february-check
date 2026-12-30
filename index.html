@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>February webhook check</title>
-<meta name="claude:search" content="A checker for the telli webhook change on 1 February 2027. Paste a call_ended webhook to see which old call results have no replacement yet, then copy a customer reply and a fix for JavaScript, Python, Make, n8n or Zapier. Blue band on top with the webhook beside its results. Also known as a webhook migration checker or deprecation helper.">
+<meta name="claude:search" content="A checker for the telli webhook change on 1 February 2027. Paste a call_ended webhook or a call API response to see which old call results have no replacement yet, then copy a customer reply and a fix for JavaScript, Python, Make, n8n or Zapier. Blue band on top with the webhook beside its results. Also known as a webhook migration checker or deprecation helper.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e9f2fa);--soft:light-dark(#4a5b70,#a9bccd);--band:light-dark(#4fb3e8,#114a70);--panel:light-dark(#fff,#0b1726);--line:light-dark(#cfdbe6,#2b4158);--hot:light-dark(#b84a00,#ff9a4d);--code:light-dark(#f1f6fa,#12253a)}
@@ -47,11 +47,11 @@ a{color:inherit}small{font-size:14px;color:var(--soft)}
 <header class="band" id="top"><div class="in">
   <div style="display:grid;gap:12px">
     <h1>What stops on 1 February?</h1>
-    <p>telli is removing <code>call_analysis</code> and <code>call_outcome</code> from its webhooks. Paste a <code>call_ended</code> webhook to see which results have no replacement yet, and get the fix.</p>
+    <p>telli is removing <code>call_analysis</code> and <code>call_outcome</code> from its webhooks and call API. Paste a <code>call_ended</code> webhook, or a Get Call or List Calls response, to see which results have no replacement yet, and get the fix.</p>
   </div>
   <div class="two">
     <div class="left">
-      <label for="paste"><strong>Your webhook</strong></label>
+      <label for="paste"><strong>Your webhook or API response</strong></label>
       <textarea id="paste" spellcheck="false" autocomplete="off"></textarea>
       <div class="row">
         <label class="file">Open files<input id="files" type="file" multiple accept=".json,.jsonl,.txt" style="position:absolute;opacity:0;width:1px;height:1px"></label>
@@ -98,9 +98,9 @@ footer{border-top:1px solid var(--line)}footer .two{gap:28px}
 footer h2{font-size:20px;margin-bottom:8px}
 </style>
 <footer class="band"><div class="in"><div class="two">
-  <div><h2>What it can’t see</h2><p>A webhook shows what telli sends, not what your system reads. Untick the results you don’t use. If your agents have different outcomes, paste one webhook from each.</p></div>
-  <div><h2>Your data</h2><p>The check runs in your browser. The webhook you paste isn’t uploaded.</p></div>
-  <div><h2>Where the rules come from</h2><p>telli’s docs: <a href="https://docs.telli.com/webhooks/events/call-ended">call ended</a>, <a href="https://docs.telli.com/platform/outcomes">outcomes</a> and <a href="https://docs.telli.com/changelog">changelog</a>, read on 30 December 2026. This is an independent helper, not made or endorsed by telli.</p></div>
+  <div><h2>What it can’t see</h2><p>This shows what telli sends, not what your system reads. Untick the results you don’t use. If your agents have different outcomes, paste a call from each.</p></div>
+  <div><h2>Your data</h2><p>The check runs in your browser. What you paste isn’t uploaded.</p></div>
+  <div><h2>Where the rules come from</h2><p>telli’s docs: <a href="https://docs.telli.com/webhooks/events/call-ended">call ended</a>, <a href="https://docs.telli.com/v1/endpoint/get-call">Get Call</a>, <a href="https://docs.telli.com/v1/endpoint/list-calls">List Calls</a>, <a href="https://docs.telli.com/platform/outcomes">outcomes</a> and <a href="https://docs.telli.com/changelog">changelog</a>, read on 30 December 2026. This is an independent helper, not made or endorsed by telli.</p></div>
 </div></div></footer>
 
 <script src="core.js"></script>
@@ -121,20 +121,20 @@ footer h2{font-size:20px;margin-bottom:8px}
   const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
 
   function advice(r) {
-    const setup = `${TYPE_NAMES[r.type] ?? 'Text'}${r.usesReason ? ', with “Provide reason” on' : ''}`;
+    const setup = `${TYPE_NAMES[r.type] ?? 'Text'}${r.usesReason ? ', with the reason option on' : ''}`;
     return {
       stops: ['No replacement yet.', `Create this outcome in telli: ${setup}.`],
       partly: [`Missing for ${plural(r.missingAgents.size || r.missing, r.missingAgents.size ? 'agent' : 'call', r.missingAgents.size ? 'agents' : 'calls')}.`, 'Apply the outcome to them too.'],
       differs: ['The new value is different.', `Old: ${JSON.stringify(r.oldValue)}. New: ${JSON.stringify(r.newValue)}. Check the outcome’s instructions.`],
       ready: ['', 'Replacement found. Read it from call.outcomes.'],
-      unknown: ['', 'Can’t tell from this webhook.'],
+      unknown: ['', 'Can’t tell from this call.'],
     }[r.status];
   }
 
   function noteLines(n) {
     const out = [];
-    if (n.noOutcomesField) out.push('This webhook has no outcomes field, so it was probably sent before October 2026. Paste a newer one.');
-    if (n.outcomesNull) out.push('telli had no outcome results for a call here. Paste a webhook from another call.');
+    if (n.noOutcomesField) out.push('A call here has no outcomes field, so it was probably saved before October 2026. Paste a newer one.');
+    if (n.outcomesNull) out.push('telli had no outcome results for a call here. Try another call.');
     if (n.contactStatus) out.push('contact_status_changed stops on 1 July 2027. Switch to auto_dialer_status_changed: pending becomes in_dialer, and closed or reached becomes not_in_dialer with a reason.');
     if (n.callStatus) out.push('call_status is also deprecated, with no date yet. Use state, status and follow_up.');
     if (n.bookedSlot) out.push('booked_slot_for is also deprecated, with no date yet. Use call.appointments.');
@@ -153,10 +153,10 @@ footer h2{font-size:20px;margin-bottom:8px}
     $('num').className = gaps ? 'big warn' : 'big';
     let num = '', head = '';
     if (error) head = error;
-    else if (!events.length) head = 'Paste a webhook to start.';
-    else if (!rows.length) head = notes.calls ? 'Nothing to change. This webhook has none of the old fields.' : 'This event has a later deadline.';
+    else if (!events.length) head = 'Paste a webhook or API response to start.';
+    else if (!rows.length) head = notes.calls ? 'Nothing to change. None of the old fields are here.' : 'This event has a later deadline.';
     else if (!used.length) head = 'Tick at least one result you use.';
-    else if (unsure === used.length) head = 'This webhook can’t show whether replacements exist.';
+    else if (unsure === used.length) head = 'This call can’t show whether replacements exist.';
     else if (gaps) { num = `${gaps} of ${used.length}`; head = `${used.length === 1 ? 'result has' : 'results have'} no ${used.some(r => r.status === 'partly') ? 'full ' : ''}replacement yet`; }
     else { num = `${used.length - unsure} of ${used.length}`; head = 'have a replacement. The system still has to read it from there.'; }
     $('num').textContent = num;
@@ -197,7 +197,7 @@ footer h2{font-size:20px;margin-bottom:8px}
     if (used.length && call && (state.tab === 'js' || state.tab === 'py')) {
       const after = rehearse(call, used).call;
       const back = used.filter(r => after[r.source]?.[r.key]).length;
-      line += ` Tried on this webhook with the old fields removed: ${back} of ${used.length} came back.` + (back < used.length ? ' The rest need their outcome in telli first.' : '');
+      line += ` Tried on this call with the old fields removed: ${back} of ${used.length} came back.` + (back < used.length ? ' The rest need their outcome in telli first.' : '');
     }
     $('about').textContent = used.length ? line : '';
     $('code').textContent = used.length ? make(used) : 'Nothing to fix yet.';
@@ -222,7 +222,7 @@ footer h2{font-size:20px;margin-bottom:8px}
     const read = texts.map(readEvents);
     const bad = read.filter(r => r.error).length;
     setText(JSON.stringify(read.flatMap(r => r.events), null, 2));
-    if (bad) $('hint').textContent = `${plural(bad, 'file was', 'files were')} skipped because ${bad === 1 ? 'it isn’t' : 'they aren’t'} a telli webhook.`;
+    if (bad) $('hint').textContent = `${plural(bad, 'file was', 'files were')} skipped because ${bad === 1 ? 'it isn’t' : 'they aren’t'} a telli call.`;
   };
   $('copyReply').onclick = e => copy(e.currentTarget, $('reply').value);
   $('copyCode').onclick = e => copy(e.currentTarget, $('code').textContent);

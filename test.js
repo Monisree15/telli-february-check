@@ -108,6 +108,41 @@ test('reads arrays, one-per-line, code fences, wrapped and API-style payloads', 
   assert.equal(c.readEvents(JSON.stringify(c.EXAMPLE.call)).events.length, 1);
 });
 
+test('reads Get Call and List Calls responses', () => {
+  const get = { call: c.EXAMPLE.call, contact: {} };
+  const list = { calls: [c.EXAMPLE.call, ready.call], next_cursor: null };
+  assert.equal(c.readEvents(JSON.stringify(get)).events.length, 1);
+  const { events } = c.readEvents(JSON.stringify(list));
+  assert.equal(events.length, 2);
+  assert.equal(status(events, 'call_analysis.interest'), 'partly');
+});
+
+test('bridge works on one item from List Calls', () => {
+  const { analysis, outcome } = c.bridgeConfig(c.analyze([ready]).rows);
+  const item = c.keepOldFields(withoutOld(ready).call, analysis, outcome);
+  assert.deepEqual(item.call_analysis, ready.call.call_analysis);
+});
+
+test('missing, empty and list values come out the same in JavaScript and Python', () => {
+  const old = { a: { value: true }, b: { value: true }, c: { value: true } };
+  const event = { call: { call_analysis: old, call_outcome: { d: { value: 'x', fieldSchema: { type: 'string' } } }, outcomes: [
+    { key: 'a', dataType: 'string' },
+    { key: 'b', dataType: 'string', value: null },
+    { key: 'c', dataType: 'multi_category', value: ['RED', 'BLUE'] },
+    { key: 'd', dataType: 'string' },
+  ] } };
+  const rows = c.analyze([event]).rows;
+  const { analysis, outcome } = c.bridgeConfig(rows);
+  const js = c.keepOldFields(withoutOld(event), analysis, outcome).call;
+  const none = { value: false, details: null };
+  assert.deepEqual(js.call_analysis, { a: none, b: none, c: { value: true, details: 'RED, BLUE' } });
+  assert.equal(js.call_outcome.d.value, null);
+  const code = c.pyFix(rows) + '\nimport sys\nprint(json.dumps(keep_old_fields(json.loads(sys.stdin.read()))))';
+  const py = JSON.parse(execFileSync('python3', ['-I', '-c', code], { input: JSON.stringify(withoutOld(event)) })).call;
+  assert.deepEqual(py.call_analysis, js.call_analysis);
+  assert.deepEqual(py.call_outcome, js.call_outcome);
+});
+
 test('explains bad input instead of crashing', () => {
   assert.match(c.readEvents('{"event": "call_en').error, /not complete JSON/);
   assert.match(c.readEvents('{"hello": 1}').error, /no telli call/);
@@ -130,7 +165,7 @@ test('odd key names cannot break out of the generated code', () => {
 
 test('the customer reply names what to create and what to move', () => {
   const reply = c.customerReply(c.analyze([c.EXAMPLE]).rows);
-  assert.match(reply, /- interest \(Boolean, with "Provide reason" on\)/);
+  assert.match(reply, /- interest \(Boolean, with the reason option on\)/);
   assert.match(reply, /already in the new call\.outcomes list[\s\S]*- custom_lost_reason/);
 });
 

@@ -5,7 +5,8 @@ const REMOVAL_DATE = [2027, 1, 1]; // 1 February 2027 (months start at 0)
 
 // ---------- 1. Read what was pasted ----------
 
-// Accepts one webhook, a JSON array of them, or one JSON object per line.
+// Accepts a call_ended webhook or a Get Call / List Calls response.
+// Several can be pasted at once, as a JSON array or one JSON object per line.
 function readEvents(text) {
   const clean = text.trim().replace(/^```\w*\s*/, '').replace(/```$/, '').trim();
   if (!clean) return { events: [], error: null };
@@ -19,25 +20,28 @@ function readEvents(text) {
       return { events: [], error: 'This is not complete JSON. Copy the whole payload, from the first { to the last }.' };
     }
   }
-  const events = (Array.isArray(data) ? data : [data]).map(unwrap);
-  if (!events.some(e => e)) {
-    return { events: [], error: 'This JSON has no telli call in it. Paste the payload of a call_ended webhook.' };
+  const events = unwrap(data);
+  if (!events.length) {
+    return { events: [], error: 'This JSON has no telli call in it. Paste a call_ended webhook, or a Get Call or List Calls response.' };
   }
-  return { events: events.filter(e => e), error: null };
+  return { events, error: null };
 }
 
-// Tools like n8n wrap the payload in "body", and the API returns the call without "event".
+// Returns every call found. Webhooks and Get Call nest it under "call", List Calls
+// puts an array under "calls", and tools like n8n wrap the whole payload in "body".
 function unwrap(item) {
-  if (!item || typeof item !== 'object') return null;
-  if (item.event === 'contact_status_changed') return item;
-  if (item.call && typeof item.call === 'object') return item;
+  if (!item || typeof item !== 'object') return [];
+  if (Array.isArray(item)) return item.flatMap(unwrap);
+  if (item.event === 'contact_status_changed') return [item];
+  if (Array.isArray(item.calls)) return item.calls.flatMap(unwrap);
+  if (item.call && typeof item.call === 'object') return [item];
   for (const key of ['body', 'payload', 'data']) {
     if (item[key] && typeof item[key] === 'object') return unwrap(item[key]);
   }
   if ('call_id' in item || 'call_analysis' in item || 'call_outcome' in item || 'outcomes' in item) {
-    return { event: 'call_ended', call: item };
+    return [{ event: 'call_ended', call: item }];
   }
-  return null;
+  return [];
 }
 
 // ---------- 2. Compare old fields with the new one ----------
@@ -90,9 +94,9 @@ function analyze(events) {
         else if (!fresh) { row.missing++; if (call.agent_id) row.missingAgents.add(call.agent_id); }
         else {
           row.matched++;
-          row.newValue ??= fresh.value;
+          row.newValue ??= fresh.value ?? null;
           const comparable = source === 'call_outcome' || fresh.dataType === 'boolean';
-          if (comparable && JSON.stringify(fresh.value) !== JSON.stringify(old?.value)) row.differs++;
+          if (comparable && JSON.stringify(fresh.value ?? null) !== JSON.stringify(old?.value ?? null)) row.differs++;
         }
       }
     }
@@ -129,9 +133,10 @@ function keepOldFields(event, oldAnalysis, oldOutcome) {
     if (call.call_analysis?.[key]) continue; // telli still sends it
     const o = byKey.get(key);
     if (!o) { console.warn(`No telli outcome named "${key}" yet`); continue; }
+    const text = Array.isArray(o.value) ? o.value.join(', ') : String(o.value);
     const entry = o.dataType === 'boolean'
       ? { value: o.value === true, details: o.reason ?? null }
-      : { value: o.value !== null, details: o.value === null ? null : String(o.value) };
+      : { value: o.value != null, details: o.value == null ? null : text }; // != null also catches a missing value
     call.call_analysis = { ...call.call_analysis, [key]: entry };
   }
 
@@ -139,7 +144,7 @@ function keepOldFields(event, oldAnalysis, oldOutcome) {
     if (call.call_outcome?.[key]) continue; // telli still sends it
     const o = byKey.get(key);
     if (!o) { console.warn(`No telli outcome named "${key}" yet`); continue; }
-    const entry = { value: o.value, fieldSchema };
+    const entry = { value: o.value ?? null, fieldSchema };
     if (o.reason) entry.reason = o.reason;
     call.call_outcome = { ...call.call_outcome, [key]: entry };
   }
@@ -178,6 +183,7 @@ ${keepOldFields.toString()}
 
 // In your webhook handler, after you verify the signature and parse the body:
 // event = keepOldFields(event, OLD_ANALYSIS, OLD_OUTCOME);
+// If you use the API, pass it the Get Call response, or each item in "calls" from List Calls.
 `;
 }
 
@@ -205,11 +211,12 @@ def keep_old_fields(event):
         o = by_key.get(key)
         if o is None:
             logging.warning("No telli outcome named %s yet", key)
-        elif o["dataType"] == "boolean":
-            analysis[key] = {"value": o["value"] is True, "details": o.get("reason")}
+        elif o.get("dataType") == "boolean":
+            analysis[key] = {"value": o.get("value") is True, "details": o.get("reason")}
         else:
-            text = None if o["value"] is None else str(o["value"])
-            analysis[key] = {"value": o["value"] is not None, "details": text}
+            value = o.get("value")
+            text = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            analysis[key] = {"value": value is not None, "details": None if value is None else text}
     if analysis:
         call["call_analysis"] = analysis
 
@@ -221,7 +228,7 @@ def keep_old_fields(event):
         if o is None:
             logging.warning("No telli outcome named %s yet", key)
             continue
-        outcome[key] = {"value": o["value"], "fieldSchema": schema}
+        outcome[key] = {"value": o.get("value"), "fieldSchema": schema}
         if o.get("reason"):
             outcome[key]["reason"] = o["reason"]
     if outcome:
@@ -231,6 +238,7 @@ def keep_old_fields(event):
 
 # In your webhook handler, after you verify the signature and parse the body:
 # event = keep_old_fields(event)
+# If you use the API, pass it the Get Call response, or each item in "calls" from List Calls.
 `;
 }
 
@@ -271,7 +279,7 @@ function customerReply(rows) {
     lines.push('', `${step++}. In telli, open Outcomes and create ${create.length === 1 ? 'this one' : 'these'}. Without ${create.length === 1 ? 'it, this result stops' : 'them, these results stop'} on 1 February:`);
     for (const r of create) {
       const agents = r.status === 'partly' ? `, for ${r.missingAgents.size === 1 ? 'the agent' : 'the agents'} still missing it` : '';
-      lines.push(`   - ${r.key} (${TYPE_NAMES[r.type] ?? 'Text'}${r.usesReason ? ', with "Provide reason" on' : ''})${agents}`);
+      lines.push(`   - ${r.key} (${TYPE_NAMES[r.type] ?? 'Text'}${r.usesReason ? ', with the reason option on' : ''})${agents}`);
     }
   }
   if (move.length) {
